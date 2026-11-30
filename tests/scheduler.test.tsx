@@ -532,3 +532,88 @@ describe("browser-found corrections", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
   })
 })
+
+describe("sharing a schedule option", () => {
+  const names = ["Ana", "Luis", "Marta", "Pedro", "Eva", "Juan", "Rosa", "Hugo"]
+  const setClipboard = (writeText?: unknown) =>
+    Object.defineProperty(navigator, "clipboard", { value: writeText ? { writeText } : undefined, configurable: true })
+  const useNamedPlayers = () => {
+    backend.players = names.map((name, i) => ({ id: `p${i + 1}`, name, skill_level: 2, active: true }))
+  }
+  const generate = async () => {
+    useNamedPlayers()
+    await openEnglish()
+    await screen.findByText("All Players (8)")
+    fireEvent.click(screen.getByText("Select All"))
+    fireEvent.click(screen.getByText("Generate Suggestions"))
+    return await screen.findAllByRole("button", { name: "Share" })
+  }
+  // what the option shows on screen: per match, team 1 names then team 2 names
+  const shownLines = (button: HTMLElement) =>
+    Array.from(button.closest("div.border-2")!.querySelectorAll("h4")).map((h, i) => {
+      const [t1, t2] = Array.from(h.closest("div.border")!.querySelector(".grid-cols-2")!.children).map((team) =>
+        Array.from(team.querySelectorAll("p"))
+          .slice(0, 2)
+          .map((p) => p.textContent!.replace(/ \(.*$/, "")),
+      )
+      return `Match ${i + 1}: ${t1[0]} and ${t1[1]} vs ${t2[0]} and ${t2[1]}`
+    })
+  afterEach(() => setClipboard())
+
+  it("copies only the clicked option's matches, names only, and announces success once the write resolves", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    setClipboard(writeText)
+    const buttons = await generate()
+    expect(buttons.length).toBeGreaterThan(1)
+    fireEvent.click(buttons[1])
+    expect((await screen.findByRole("status")).textContent).toBe("Schedule copied to clipboard")
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(writeText).toHaveBeenCalledWith(shownLines(buttons[1]).join("\n"))
+    expect(shownLines(buttons[1])).toHaveLength(2)
+    expect(writeText.mock.calls[0][0]).not.toMatch(/\(|level|score|fixed|team|\d{4}-/i)
+    fireEvent.click(buttons[0])
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+    expect(writeText).toHaveBeenLastCalledWith(shownLines(buttons[0]).join("\n"))
+    expect(backend.calls.filter((c) => c.method !== "GET")).toEqual([])
+  })
+
+  it("shows no success before the clipboard write resolves", async () => {
+    let resolve!: () => void
+    setClipboard(vi.fn(() => new Promise<void>((r) => (resolve = r))))
+    const buttons = await generate()
+    fireEvent.click(buttons[0])
+    expect(screen.queryByRole("status")).toBeNull()
+    resolve()
+    await screen.findByRole("status")
+  })
+
+  it("reports a localized error when the write is rejected or the clipboard is unavailable", async () => {
+    setClipboard(vi.fn().mockRejectedValue(new Error("denied")))
+    const buttons = await generate()
+    fireEvent.click(buttons[0])
+    expect((await screen.findByRole("alert")).textContent).toMatch(/could not copy/i)
+    expect(screen.queryByRole("status")).toBeNull()
+    cleanup()
+    setClipboard()
+    fireEvent.click((await generate())[0])
+    expect((await screen.findByRole("alert")).textContent).toMatch(/could not copy/i)
+  })
+
+  it("uses Spanish wording and shares a reloaded saved schedule", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    setClipboard(writeText)
+    useNamedPlayers()
+    backend.session = {
+      date: "2026-11-15",
+      participants: backend.players.map((p) => p.id),
+      matches: [
+        { id: "m1", position: 0, team1: ["p1", "p2"], team2: ["p3", "p4"], locked: true, played: false, notes: null },
+        { id: "m2", position: 1, team1: ["p5", "p6"], team2: ["p7", "p8"], locked: false, played: false, notes: null },
+      ],
+    }
+    render(<Home />)
+    fireEvent.click(await screen.findByRole("button", { name: "Compartir" }))
+    await screen.findByRole("status")
+    expect(writeText).toHaveBeenCalledWith("Partido 1: Ana y Luis vs Marta y Pedro\nPartido 2: Eva y Juan vs Rosa y Hugo")
+  })
+})

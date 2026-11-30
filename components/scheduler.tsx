@@ -25,7 +25,7 @@ interface SchedulerProps {
 }
 
 /** Stored as a code so the message is translated at render time, following the language toggle. */
-type Notice = { kind: "error"; code: string } | { kind: "success"; key: "scheduleSaved" | "selectionSaved" }
+type Notice = { kind: "error"; code: string } | { kind: "success"; key: "scheduleSaved" | "selectionSaved" | "scheduleCopied" }
 
 function todayLocal(): string {
   const d = new Date()
@@ -208,6 +208,19 @@ export function Scheduler({ language, isDarkMode }: SchedulerProps) {
     } catch (error) {
       console.error("Error regenerating with fixed matches:", error)
       fail(error)
+    }
+  }
+
+  /** Names only, one line per match, so it pastes cleanly into a chat. */
+  const shareDraft = async (draft: DraftMatch[]) => {
+    const pair = ([a, b]: Player[]) => `${a.name} ${t.shareAnd} ${b.name}`
+    const text = draft.map((m, i) => `${t.match} ${i + 1}: ${pair(m.team1)} vs ${pair(m.team2)}`).join("\n")
+    setNotice(null)
+    try {
+      await navigator.clipboard.writeText(text)
+      setNotice({ kind: "success", key: "scheduleCopied" })
+    } catch {
+      setNotice({ kind: "error", code: "clipboard" })
     }
   }
 
@@ -615,6 +628,13 @@ export function Scheduler({ language, isDarkMode }: SchedulerProps) {
                           className="min-h-11 w-full bg-blue-600 text-white hover:bg-blue-700 disabled:bg-slate-600 sm:w-auto"
                         >
                           {isSaving ? t.saving : t.saveSchedule}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          onClick={() => void shareDraft(draft)}
+                          className={`min-h-11 w-full sm:w-auto ${outlineButton}`}
+                        >
+                          {t.share}
                         </Button>
                       </div>
                     </div>
