@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MatchHistory, Player, SavedSession } from "@/lib/types"
 
@@ -566,7 +566,7 @@ describe("sharing a schedule option", () => {
     const buttons = await generate()
     expect(buttons.length).toBeGreaterThan(1)
     fireEvent.click(buttons[1])
-    expect((await screen.findByRole("status")).textContent).toBe("Schedule copied to clipboard")
+    expect((await screen.findByRole("status")).textContent).toBe("Match copied to clipboard")
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText).toHaveBeenCalledWith(shownLines(buttons[1]).join("\n"))
     expect(shownLines(buttons[1])).toHaveLength(2)
@@ -613,7 +613,67 @@ describe("sharing a schedule option", () => {
     }
     render(<Home />)
     fireEvent.click(await screen.findByRole("button", { name: "Compartir" }))
-    await screen.findByRole("status")
+    expect((await screen.findByRole("status")).textContent).toBe("Partido copiado al porta papeles")
     expect(writeText).toHaveBeenCalledWith("Partido 1: Ana y Luis vs Marta y Pedro\nPartido 2: Eva y Juan vs Rosa y Hugo")
+  })
+
+  describe("copied popup", () => {
+    afterEach(() => vi.useRealTimers())
+    const flush = () =>
+      act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+
+    it("is a fixed bottom popup that auto-dismisses after about 3 seconds", async () => {
+      setClipboard(vi.fn().mockResolvedValue(undefined))
+      const buttons = await generate()
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      fireEvent.click(buttons[0])
+      await flush()
+      const popup = screen.getByRole("status")
+      expect(popup.textContent).toBe("Match copied to clipboard")
+      expect(popup.className).toMatch(/fixed/)
+      expect(popup.className).toMatch(/bottom-/)
+      advance(2900)
+      expect(screen.queryByRole("status")).not.toBeNull()
+      advance(200)
+      expect(screen.queryByRole("status")).toBeNull()
+    })
+
+    it("restarts the timer on repeated clicks", async () => {
+      setClipboard(vi.fn().mockResolvedValue(undefined))
+      const buttons = await generate()
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      fireEvent.click(buttons[0])
+      await flush()
+      advance(2000)
+      fireEvent.click(buttons[0])
+      await flush()
+      advance(2000)
+      expect(screen.queryByRole("status")).not.toBeNull()
+      advance(1100)
+      expect(screen.queryByRole("status")).toBeNull()
+    })
+
+    it("does not show the popup on clipboard failure", async () => {
+      setClipboard(vi.fn().mockRejectedValue(new Error("denied")))
+      const buttons = await generate()
+      fireEvent.click(buttons[0])
+      await screen.findByRole("alert")
+      expect(screen.queryByRole("status")).toBeNull()
+    })
+
+    it("clears its timer on unmount", async () => {
+      setClipboard(vi.fn().mockResolvedValue(undefined))
+      const buttons = await generate()
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      fireEvent.click(buttons[0])
+      await flush()
+      const before = vi.getTimerCount()
+      cleanup()
+      expect(vi.getTimerCount()).toBeLessThan(before)
+    })
   })
 })

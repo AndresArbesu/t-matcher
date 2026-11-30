@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -25,7 +25,9 @@ interface SchedulerProps {
 }
 
 /** Stored as a code so the message is translated at render time, following the language toggle. */
-type Notice = { kind: "error"; code: string } | { kind: "success"; key: "scheduleSaved" | "selectionSaved" | "scheduleCopied" }
+type Notice = { kind: "error"; code: string } | { kind: "success"; key: "scheduleSaved" | "selectionSaved" }
+
+const COPIED_POPUP_MS = 3000
 
 function todayLocal(): string {
   const d = new Date()
@@ -54,6 +56,12 @@ export function Scheduler({ language, isDarkMode }: SchedulerProps) {
   const [isSaving, setIsSaving] = useState(false)
   const [pendingMatchId, setPendingMatchId] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [copiedPopup, setCopiedPopup] = useState(false)
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => () => {
+    if (copiedTimer.current) clearTimeout(copiedTimer.current)
+  }, [])
 
   const codeOf = (error: unknown): string => (error instanceof ClientApiError ? error.code : "server_error")
   const errorText = (code: string): string => t.errors[code as keyof typeof t.errors] ?? t.errors.server_error
@@ -218,7 +226,9 @@ export function Scheduler({ language, isDarkMode }: SchedulerProps) {
     setNotice(null)
     try {
       await navigator.clipboard.writeText(text)
-      setNotice({ kind: "success", key: "scheduleCopied" })
+      setCopiedPopup(true)
+      if (copiedTimer.current) clearTimeout(copiedTimer.current)
+      copiedTimer.current = setTimeout(() => setCopiedPopup(false), COPIED_POPUP_MS)
     } catch {
       setNotice({ kind: "error", code: "clipboard" })
     }
@@ -301,6 +311,17 @@ export function Scheduler({ language, isDarkMode }: SchedulerProps) {
           }`}
         >
           {notice.kind === "error" ? errorText(notice.code) : t[notice.key]}
+        </div>
+      )}
+
+      {copiedPopup && (
+        <div
+          role="status"
+          className={`fixed bottom-6 left-1/2 z-50 -translate-x-1/2 max-w-[90vw] rounded-lg px-4 py-3 text-sm font-medium shadow-lg ${
+            isDarkMode ? "bg-green-800 text-green-50" : "bg-green-700 text-white"
+          }`}
+        >
+          {t.scheduleCopied}
         </div>
       )}
 
